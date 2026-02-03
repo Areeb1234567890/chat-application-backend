@@ -1,7 +1,25 @@
 const userSchema = require("../models/userModel");
+const { AccessToken } = require("livekit-server-sdk");
+
+const generateToken = async (roomName, participantId) => {
+  const at = new AccessToken(
+    process.env.LIVEKIT_API_KEY,
+    process.env.LIVEKIT_API_SECRET,
+    {
+      identity: participantId,
+    }
+  );
+  at.addGrant({
+    roomJoin: true,
+    room: roomName,
+    canPublish: true,
+    canSubscribe: true,
+  });
+  return await at.toJwt();
+};
 
 const videoCall = async (data, io, users, socket) => {
-  const { callerId, receiverId, offer } = data;
+  const { callerId, receiverId } = data;
 
   const callerDoc = await userSchema.findById(callerId);
   const receiverDoc = await userSchema.findById(receiverId);
@@ -17,7 +35,6 @@ const videoCall = async (data, io, users, socket) => {
   if (receiverSocket) {
     io.to(receiverSocket.socketId).emit("incomming-Video_call", {
       caller,
-      offer,
     });
   }
   io.to(CallerSocket.socketId).emit("receiver_Data-video_call", {
@@ -43,14 +60,34 @@ const cancelCall = (data, io, users) => {
   }
 };
 
-const acceptedCall = (data, io, users) => {
-  const { answer, id } = data;
+const acceptedCall = async (data, io, users, socket) => {
+  const { id } = data; // id is callerId
+
+  const receiver = users.find((user) => user.socketId === socket.id);
+  const receiverId = receiver ? receiver.userId : null;
+
+  if (!receiverId) {
+    console.error("Receiver not found for socket", socket.id);
+    return;
+  }
+
+  const roomName = `room_${id}_${receiverId}`;
+  const callerToken = await generateToken(roomName, id);
+  const receiverToken = await generateToken(roomName, receiverId);
 
   const callerSocket = users.find((user) => user.userId === id);
 
   if (callerSocket) {
-    io.to(callerSocket.socketId).emit("call-accepted-by-receiver", { answer });
+    io.to(callerSocket.socketId).emit("call-accepted-by-receiver", {
+      token: callerToken,
+      roomName,
+    });
   }
+
+  socket.emit("token-generated", {
+    token: receiverToken,
+    roomName,
+  });
 };
 
 module.exports = { videoCall, declineCall, cancelCall, acceptedCall };

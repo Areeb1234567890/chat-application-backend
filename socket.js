@@ -58,7 +58,7 @@ const setupSocket = (server) => {
     });
 
     socket.on("call-accepted", (data) => {
-      acceptedCall(data, io, users);
+      acceptedCall(data, io, users, socket);
     });
 
     socket.on("typing", (data) => {
